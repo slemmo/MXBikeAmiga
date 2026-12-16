@@ -63,7 +63,8 @@ void c2p_8(const unsigned char *chunky, unsigned char *const planes[8], int byte
             MERGE(a6, a4, 1, 0x55555555UL);
             MERGE(a7, a5, 1, 0x55555555UL);
 
-            C2P_STORE(planes[7] + off, a0);
+            if (planes[7]) /* the 8th plane is skipped on a 7-plane screen */
+                C2P_STORE(planes[7] + off, a0);
             C2P_STORE(planes[3] + off, a1);
             C2P_STORE(planes[6] + off, a2);
             C2P_STORE(planes[2] + off, a3);

@@ -6,9 +6,10 @@
 #   make preview    render a frame on this computer to build/preview.ppm
 #   make adf        build build/MXBike.adf (needs xdftool: pip install amitools)
 
-# Physics substeps per 1/120 s tick. 8 is what the Win/Mac versions use;
-# 4 halves the physics cost and rides almost the same (see make test).
-SUBSTEPS ?= 8
+# Physics substeps per 1/120 s tick. The Win/Mac versions use 8; 4 halves
+# the physics cost on the Amiga and rides almost the same (the robot rider
+# test gives near-identical times). make test checks the PC build with 8.
+SUBSTEPS ?= 4
 
 CC       = m68k-amigaos-gcc
 CFLAGS   = -O2 -m68040 -mhard-float -fno-math-errno -fomit-frame-pointer -noixemul -Wall -Wno-pointer-sign \
@@ -17,7 +18,7 @@ LDFLAGS  = -noixemul -s
 HOSTCC  ?= cc
 
 SRC  = src/amiga_main.c src/game.c src/render.c src/hud.c src/physics.c src/track.c \
-       src/c2p.c src/engine_data.c
+       src/c2p.c src/engine_data.c src/vbl_stub.s
 CORE = src/game.c src/render.c src/hud.c src/physics.c src/track.c
 
 DOCKER_IMAGE = amigadev/crosstools:m68k-amigaos

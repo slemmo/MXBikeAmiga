@@ -187,91 +187,130 @@ static V2 to_screen(const View *v, V2 w)
     return v2((w.x - v->center.x) * ppm + SCR_W * 0.5f, (v->center.y - w.y) * ppm + SCR_H * 0.5f);
 }
 
-/* ----------------------------------------------------------- backdrop */
+/* -------------------------------------------------- backdrop + terrain
+ *
+ * Sky, sun, three parallax hill layers and the dirt, drawn in one pass so
+ * no pixel is written twice: rows that are all sky or all deep dirt are
+ * filled a row at a time, and only the band in between goes column by
+ * column. */
 
-void render_backdrop(unsigned char *buf, const View *v)
+#define HILL_STEP 8 /* hill heights are calculated every 8 pixels */
+
+void render_world(unsigned char *buf, const Track *t, const View *v)
 {
-    const float sw = SCR_W, sh = SCR_H;
-    int i, k, x;
-    float ppm = ppm_of(v);
+    const float sh = SCR_H;
     static const float par[3] = {0.08f, 0.2f, 0.4f};
     static const float base[3] = {0.55f, 0.66f, 0.78f};
     static const float amp[3] = {0.20f, 0.16f, 0.12f};
-    static short top[3][SCR_W / 2];
-
-    for (i = 0; i < 32; i++)
-        memset(buf + i * (SCR_H / 32) * SCR_W, C_SKY + i, (SCR_H / 32) * SCR_W);
-    fill_circle(buf, sw * 0.78f, sh * 0.26f, sh * 0.07f, C_SUN);
-
-    /* three parallax hill layers, two pixels per column */
-    for (k = 0; k < 3; k++) {
-        float vy = m_clampf(v->center.y * ppm * par[k] * 0.25f, -sh * 0.2f, sh * 0.2f);
-        for (x = 0; x < SCR_W / 2; x++) {
-            float wx = (v->center.x * ppm * par[k] + (float)(x * 2)) / (sh * 0.9f);
-            float n = m_sinf(wx * 1.3f + (float)k * 7.0f) * 0.5f +
-                      m_sinf(wx * 3.1f + (float)k * 3.0f) * 0.25f +
-                      m_sinf(wx * 7.7f + (float)k) * 0.1f;
-            float y = sh * (base[k] - amp[k] * (0.5f + 0.5f * n)) + vy;
-            int yi = (int)y;
-            top[k][x] = (short)(yi < 0 ? 0 : (yi > SCR_H ? SCR_H : yi));
-        }
-    }
-    /* fill each column from the nearest layer's top down */
-    for (x = 0; x < SCR_W / 2; x++) {
-        int y, yend = SCR_H;
-        for (k = 2; k >= 0; k--) {
-            int ys = top[k][x];
-            unsigned char *p;
-            if (ys >= yend)
-                continue;
-            p = buf + ys * SCR_W + x * 2;
-            for (y = ys; y < yend; y++, p += SCR_W) {
-                p[0] = (unsigned char)(C_HILL1 + k);
-                p[1] = (unsigned char)(C_HILL1 + k);
-            }
-            yend = ys;
-        }
-    }
-}
-
-/* ------------------------------------------------------------ terrain */
-
-void render_terrain(unsigned char *buf, const Track *t, const View *v)
-{
+    static short hill[3][SCR_W + 1];
+    static short ty[SCR_W], te[SCR_W], tb[SCR_W], td[SCR_W];
+    static short sun0[SCR_W], sun1[SCR_W];
     float ppm = ppm_of(v);
     float left = v->center.x - v->width * 0.5f;
     float edge_px = m_maxf(v->width / 400.0f, 0.07f) * ppm;
     float band_px = 0.45f * ppm, deep_px = 2.2f * ppm;
     float cy = v->center.y * ppm + SCR_H * 0.5f;
-    int x;
+    float sun_x = SCR_W * 0.78f, sun_y = sh * 0.26f, sun_r = sh * 0.07f;
+    int x, y, k, sky_end = SCR_H, deep = 0;
+
+    /* hill tops: exact every HILL_STEP pixels, straight lines between
+     * (the hills are drawn two pixels wide, as before) */
+    for (k = 0; k < 3; k++) {
+        float vy = m_clampf(v->center.y * ppm * par[k] * 0.25f, -sh * 0.2f, sh * 0.2f);
+        float prev = 0.0f;
+        for (x = 0; x <= SCR_W; x += HILL_STEP) {
+            float wx = (v->center.x * ppm * par[k] + (float)x) / (sh * 0.9f);
+            float n = m_sinf(wx * 1.3f + (float)k * 7.0f) * 0.5f +
+                      m_sinf(wx * 3.1f + (float)k * 3.0f) * 0.25f +
+                      m_sinf(wx * 7.7f + (float)k) * 0.1f;
+            float yv = sh * (base[k] - amp[k] * (0.5f + 0.5f * n)) + vy;
+            if (x > 0) {
+                int i;
+                for (i = 0; i < HILL_STEP; i += 2) {
+                    float f = prev + (yv - prev) * (float)i / (float)HILL_STEP;
+                    int yi = (int)f;
+                    yi = yi < 0 ? 0 : (yi > SCR_H ? SCR_H : yi);
+                    hill[k][x - HILL_STEP + i] = hill[k][x - HILL_STEP + i + 1] = (short)yi;
+                }
+            }
+            prev = yv;
+        }
+    }
+
+    /* the dirt's bands, and where the sun is, per column */
     for (x = 0; x < SCR_W; x++) {
         float wx = left + ((float)x + 0.5f) / ppm;
         float sy = cy - track_height(t, wx) * ppm;
         int y0 = (int)m_floorf(sy + 0.5f);
-        int ye = (int)m_floorf(sy + edge_px * 0.5f + 0.5f);
-        int yb = (int)m_floorf(sy + band_px + 0.5f);
-        int yd = (int)m_floorf(sy + deep_px + 0.5f);
-        int y;
-        unsigned char *p;
-        if (y0 >= SCR_H)
-            continue;
-        if (ye <= y0) ye = y0 + 1;
-        y = (int)m_floorf(sy - edge_px * 0.5f + 0.5f);
-        if (y < 0) y = 0;
-        p = buf + y * SCR_W + x;
-        for (; y < SCR_H; y++, p += SCR_W) {
-            if (y < ye)
-                *p = C_EDGE;
-            else if (y < yb)
-                *p = C_DIRT_TOP;
-            else if (y < yd)
-                *p = C_DIRT;
-            else
-                break;
+        int top = (int)m_floorf(sy - edge_px * 0.5f + 0.5f);
+        int e = (int)m_floorf(sy + edge_px * 0.5f + 0.5f);
+        int first;
+        float dx = (float)x + 0.5f - sun_x;
+        if (e <= y0) e = y0 + 1;
+        ty[x] = (short)m_clampf((float)top, 0.0f, (float)SCR_H);
+        te[x] = (short)m_clampf((float)e, 0.0f, (float)SCR_H);
+        tb[x] = (short)m_clampf(m_floorf(sy + band_px + 0.5f), 0.0f, (float)SCR_H);
+        td[x] = (short)m_clampf(m_floorf(sy + deep_px + 0.5f), 0.0f, (float)SCR_H);
+        if (dx * dx < sun_r * sun_r) {
+            float h = m_sqrtf(sun_r * sun_r - dx * dx);
+            sun0[x] = (short)m_floorf(sun_y - h + 0.5f);
+            sun1[x] = (short)m_floorf(sun_y + h + 0.5f);
+        } else {
+            sun0[x] = sun1[x] = 0;
         }
-        for (; y < SCR_H; y++, p += SCR_W)
-            *p = C_DIRT_DEEP;
+        first = ty[x];
+        for (k = 0; k < 3; k++)
+            if (hill[k][x] < first)
+                first = hill[k][x];
+        if (first < sky_end)
+            sky_end = first;
+        if (td[x] > deep)
+            deep = td[x];
     }
+
+    /* rows of nothing but sky (with the sun), and of nothing but deep dirt */
+    for (y = 0; y < sky_end; y++) {
+        unsigned char *row = buf + y * SCR_W;
+        memset(row, C_SKY + (y >> 3), SCR_W);
+        if (y >= (int)(sun_y - sun_r) && y <= (int)(sun_y + sun_r)) {
+            for (x = (int)(sun_x - sun_r); x <= (int)(sun_x + sun_r); x++)
+                if (x >= 0 && x < SCR_W && y >= sun0[x] && y < sun1[x])
+                    row[x] = C_SUN;
+        }
+    }
+    if (deep < sky_end)
+        deep = sky_end;
+    for (y = deep; y < SCR_H; y++)
+        memset(buf + y * SCR_W, C_DIRT_DEEP, SCR_W);
+
+    /* the band in between, column by column, top to bottom */
+    for (x = 0; x < SCR_W; x++) {
+        unsigned char *p = buf + sky_end * SCR_W + x;
+        int h0 = hill[0][x], h1 = hill[1][x], h2 = hill[2][x];
+        int t0 = ty[x], t1 = te[x], t2 = tb[x], t3 = td[x];
+        int s0 = sun0[x], s1 = sun1[x];
+        for (y = sky_end; y < deep; y++, p += SCR_W) {
+            unsigned char c;
+            if (y >= t0) {
+                if (y < t1) c = C_EDGE;
+                else if (y < t2) c = C_DIRT_TOP;
+                else if (y < t3) c = C_DIRT;
+                else c = C_DIRT_DEEP;
+            } else if (y >= h2) {
+                c = C_HILL3;
+            } else if (y >= h1) {
+                c = C_HILL2;
+            } else if (y >= h0) {
+                c = C_HILL1;
+            } else if (y >= s0 && y < s1) {
+                c = C_SUN;
+            } else {
+                c = (unsigned char)(C_SKY + (y >> 3));
+            }
+            *p = c;
+        }
+    }
+
     /* small pebbles for texture (deterministic by index) */
     if (v->width < 80.0f) {
         int j = (int)m_floorf(left / 2.0f);

@@ -53,8 +53,7 @@ int main(int argc, char **argv)
     v.center = v2_add(s.frame.pos, v2(s.frame.vel.x * 0.28f, 0.8f));
     v.width = m_clampf(16.0f + v2_len(s.frame.vel) * 0.4f, 16.0f, 34.0f);
     pose_from_sim(&p, &s);
-    render_backdrop(buf, &v);
-    render_terrain(buf, &t, &v);
+    render_world(buf, &t, &v);
     render_markers(buf, &t, &v);
     render_bike(buf, &v, &p, &b);
     hud.time = secs;

@@ -133,8 +133,7 @@ void game_draw(Game *g, unsigned char *buf, HudInfo *hud)
     Pose pose;
     float x = g->sim.frame.pos.x;
     pose_lerp(&pose, &g->prev, &g->cur, g->accum / TICK);
-    render_backdrop(buf, &g->view);
-    render_terrain(buf, g->track, &g->view);
+    render_world(buf, g->track, &g->view);
     render_markers(buf, g->track, &g->view);
     render_bike(buf, &g->view, &pose, &g->setup);
 

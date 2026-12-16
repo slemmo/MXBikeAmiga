@@ -50,6 +50,9 @@ enum {
     C_COUNT
 };
 
+/* the screen has 7 bitplanes */
+_Static_assert(C_COUNT <= 128, "palette must fit in 7 bitplanes");
+
 /* 0xRRGGBB for every palette index up to C_COUNT */
 void render_palette(unsigned long *rgb);
 
@@ -75,8 +78,8 @@ typedef struct {
 void pose_from_sim(Pose *p, const BikeSim *s);
 void pose_lerp(Pose *out, const Pose *a, const Pose *b, float t);
 
-void render_backdrop(unsigned char *buf, const View *v);
-void render_terrain(unsigned char *buf, const Track *t, const View *v);
+/* sky, sun, hills and dirt in one pass */
+void render_world(unsigned char *buf, const Track *t, const View *v);
 void render_markers(unsigned char *buf, const Track *t, const View *v);
 void render_bike(unsigned char *buf, const View *v, const Pose *p, const BikeSetup *setup);
 

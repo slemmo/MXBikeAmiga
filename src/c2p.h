@@ -15,7 +15,7 @@
     } while (0)
 #endif
 
-/* width must be a multiple of 32 */
+/* width must be a multiple of 32; planes[7] may be NULL for a 7-plane screen */
 void c2p_8(const unsigned char *chunky, unsigned char *const planes[8], int bytes_per_row,
            int width, int height);
 

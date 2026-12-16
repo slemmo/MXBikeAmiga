@@ -21,6 +21,8 @@
 #include <devices/inputevent.h>
 #include <hardware/custom.h>
 #include <hardware/dmabits.h>
+#include <hardware/intbits.h>
+#include <exec/interrupts.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -234,7 +236,8 @@ static void engine_sound(float rpm, float load, int on, float dt)
 #define PLANE_SIZE (SCR_W / 8 * SCR_H)
 #define COPPER_WORDS 2048
 
-static UBYTE *planes_mem[2];   /* 8 planes each, chip RAM */
+#define NBUF 3
+static UBYTE *planes_mem[NBUF]; /* 7 planes each, chip RAM */
 static UWORD *copper;          /* chip RAM */
 static UWORD *null_sprite;     /* chip RAM */
 static UWORD *copper_bplpt;    /* where the bitplane pointers sit in the list */
@@ -260,7 +263,7 @@ static void build_copper(void)
     render_palette(rgb);
 
     c = cmove(c, REG(fmode), 3);           /* 64-bit bitplane fetch */
-    c = cmove(c, REG(bplcon0), 0x0211);    /* 8 bitplanes, colour on, ECSENA */
+    c = cmove(c, REG(bplcon0), 0x7201);    /* 7 bitplanes, colour on, ECSENA */
     c = cmove(c, REG(bplcon1), 0);
     c = cmove(c, REG(bplcon2), 0x0224);
     c = cmove(c, REG(bplcon4), 0x0011);
@@ -306,18 +309,40 @@ static void show_buffer(int b)
     UWORD *c = copper_bplpt;
     int i;
     for (i = 0; i < 8; i++) {
-        ULONG a = (ULONG)(planes_mem[b] + i * PLANE_SIZE);
+        /* plane 8 isn't fetched; point it at plane 7 so it's a valid address */
+        ULONG a = (ULONG)(planes_mem[b] + (i < 7 ? i : 6) * PLANE_SIZE);
         c[1] = (UWORD)(a >> 16);
         c[3] = (UWORD)(a & 0xffff);
         c += 4;
     }
 }
 
+/* Triple buffering: the main loop hands a finished buffer to the vertical
+ * blank interrupt, which shows it, and goes straight on to draw the next
+ * frame into the third buffer. A frame that takes 42 ms then shows after
+ * 60 ms or 40 ms instead of always waiting for the 60 ms vblank. */
+static volatile WORD vbl_pending = -1; /* buffer waiting to be shown */
+static volatile WORD vbl_shown;        /* buffer on screen */
+static struct Interrupt vbl_irq;
+static int vbl_added;
+
+void vbl_handler(void) /* called from vbl_stub.s in interrupt time */
+{
+    WORD p = vbl_pending;
+    if (p >= 0) {
+        show_buffer(p);
+        vbl_shown = p;
+        vbl_pending = -1;
+    }
+}
+
+extern void vbl_stub(void);
+
 static int open_display(void)
 {
     int i;
-    for (i = 0; i < 2; i++) {
-        planes_mem[i] = AllocMem(8 * PLANE_SIZE, MEMF_CHIP | MEMF_CLEAR);
+    for (i = 0; i < NBUF; i++) {
+        planes_mem[i] = AllocMem(7 * PLANE_SIZE, MEMF_CHIP | MEMF_CLEAR);
         if (!planes_mem[i])
             return 0;
     }
@@ -375,12 +400,26 @@ static int open_display(void)
     /* a blank view may have switched bitplane DMA off */
     hw->dmacon = DMAF_SETCLR | DMAF_MASTER | DMAF_RASTER | DMAF_COPPER;
     display_taken = 1;
+
+    vbl_shown = 0;
+    vbl_pending = -1;
+    vbl_irq.is_Node.ln_Type = NT_INTERRUPT;
+    vbl_irq.is_Node.ln_Pri = 0;
+    vbl_irq.is_Node.ln_Name = (char *)"MX Bike";
+    vbl_irq.is_Code = (void (*)(void))vbl_stub;
+    vbl_irq.is_Data = NULL;
+    AddIntServer(INTB_VERTB, &vbl_irq);
+    vbl_added = 1;
     return 1;
 }
 
 static void close_display(void)
 {
     int i;
+    if (vbl_added) {
+        RemIntServer(INTB_VERTB, &vbl_irq);
+        vbl_added = 0;
+    }
     if (display_taken) {
         WaitTOF();
         hw->cop1lc = (ULONG)GfxBase->copinit;
@@ -403,34 +442,54 @@ static void close_display(void)
         FreeMem(copper, COPPER_WORDS * 2);
     if (null_sprite)
         FreeMem(null_sprite, 16);
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < NBUF; i++)
         if (planes_mem[i])
-            FreeMem(planes_mem[i], 8 * PLANE_SIZE);
+            FreeMem(planes_mem[i], 7 * PLANE_SIZE);
 }
 
-static void draw_text(int b, const HudText *t, int n)
+/* HUD text with the system's topaz 8 font, drawn into the chunky buffer
+ * (much faster than Text() on a 7-bitplane screen) */
+static void glyph_text(unsigned char *buf, int x, int y, int pen, const char *str)
 {
-    struct BitMap bm;
-    struct RastPort rp;
-    int i;
-    InitBitMap(&bm, 8, SCR_W, SCR_H);
-    for (i = 0; i < 8; i++)
-        bm.Planes[i] = (PLANEPTR)(planes_mem[b] + i * PLANE_SIZE);
-    InitRastPort(&rp);
-    rp.BitMap = &bm;
-    if (font)
-        SetFont(&rp, font);
-    SetDrMd(&rp, JAM1);
-    for (i = 0; i < n; i++) {
-        int len = (int)strlen(t[i].text);
-        SetAPen(&rp, C_DARK);
-        Move(&rp, t[i].x + 1, t[i].y + 7);
-        Text(&rp, (CONST_STRPTR)t[i].text, len);
-        SetAPen(&rp, t[i].pen);
-        Move(&rp, t[i].x, t[i].y + 6);
-        Text(&rp, (CONST_STRPTR)t[i].text, len);
+    const UBYTE *data;
+    const ULONG *loc;
+    int lo, hi, mod, h;
+    if (!font)
+        return;
+    data = (const UBYTE *)font->tf_CharData;
+    loc = (const ULONG *)font->tf_CharLoc;
+    lo = font->tf_LoChar;
+    hi = font->tf_HiChar;
+    mod = font->tf_Modulo;
+    h = font->tf_YSize;
+    for (; *str; str++, x += font->tf_XSize) {
+        int ch = (unsigned char)*str, r, i, off, w;
+        if (ch < lo || ch > hi)
+            ch = hi + 1; /* the font's "unknown" glyph */
+        off = (int)(loc[ch - lo] >> 16);
+        w = (int)(loc[ch - lo] & 0xffff);
+        for (r = 0; r < h; r++) {
+            int yy = y + r;
+            unsigned char *dst;
+            if (yy < 0 || yy >= SCR_H)
+                continue;
+            dst = buf + yy * SCR_W;
+            for (i = 0; i < w; i++) {
+                int bit = off + i, xx = x + i;
+                if ((data[r * mod + (bit >> 3)] & (0x80 >> (bit & 7))) && xx >= 0 && xx < SCR_W)
+                    dst[xx] = (unsigned char)pen;
+            }
+        }
     }
-    WaitBlit();
+}
+
+static void draw_text(unsigned char *buf, const HudText *t, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        glyph_text(buf, t[i].x + 1, t[i].y + 1, C_DARK, t[i].text);
+        glyph_text(buf, t[i].x, t[i].y, t[i].pen, t[i].text);
+    }
 }
 
 /* ------------------------------------------------------------ input */
@@ -572,18 +631,28 @@ int main(void)
         hud.sound = audio_ok;
         hud.debug = show_debug ? debug : NULL;
         game_draw(&game, chunky, &hud);
+        n = hud_text(&hud, texts);
+        draw_text(chunky, texts, n);
         t2 = eclock_now();
 
-        /* draw into the buffer that isn't on screen, then show it */
-        for (n = 0; n < 8; n++)
+        /* convert into a buffer that is neither on screen nor waiting to be
+         * shown; the palette has under 128 colours, so 7 bitplanes do */
+        for (n = 0; n < 7; n++)
             planes[n] = planes_mem[cur] + n * PLANE_SIZE;
+        planes[7] = NULL;
         c2p_8(chunky, planes, SCR_W / 8, SCR_W, SCR_H);
-        n = hud_text(&hud, texts);
-        draw_text(cur, texts, n);
         t3 = eclock_now();
-        WaitTOF();
-        show_buffer(cur);
-        cur ^= 1;
+        /* if the last frame is still waiting for a vblank, wait for it */
+        while (vbl_pending >= 0)
+            WaitTOF();
+        vbl_pending = (WORD)cur;
+        /* the next buffer: neither the one on screen nor this one */
+        {
+            int shown = vbl_shown, next;
+            for (next = 0; next == cur || next == shown; next++)
+                ;
+            cur = next;
+        }
 
         /* timings in milliseconds, averaged over a second (F1 shows them) */
         t_phys += t1 - t0;
