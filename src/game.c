@@ -25,7 +25,7 @@ void game_init(Game *g, const Track *t, const BikeSetup *setup, float rider_mass
     g->start_auto_shift = auto_shift;
     g->modern = modern;
     g->test_mode = test_mode;
-    g->mouse_mode = 1;
+    g->zoom = 1.0f;
     game_restart(g);
 }
 
@@ -43,7 +43,6 @@ void game_restart(Game *g)
     g->accum = 0.0f;
     g->time = 0.0f;
     g->crash_timer = 0.0f;
-    g->kb_throttle = 0.0f;
     g->paused = 0;
     g->phase = PH_COUNTDOWN;
     g->countdown = 3.0f;
@@ -52,29 +51,22 @@ void game_restart(Game *g)
     g->just_finished = 0;
 }
 
-/* throttle and brake from the keyboard or the pointer (race.rs read_input) */
+/* throttle and brake from the pointer height (the keyboard is for
+ * shifting, leaning and zoom) */
 static void read_controls(Game *g, const GameInput *in, float dt)
 {
-    int up = in->gas, down = in->brake;
-    int dy = in->mouse_y - g->last_mouse_y;
-    if (dy > 2 || dy < -2)
-        g->mouse_mode = 1;
-    g->last_mouse_y = in->mouse_y;
+    float fy = m_clampf((float)in->mouse_y / (float)SCR_H, 0.0f, 1.0f);
+    float z = 0.0f;
     g->sim.lean_input = (float)in->lean_fwd - (float)in->lean_back;
-    if (up || down)
-        g->mouse_mode = 0;
-    if (g->mouse_mode) {
-        /* top = full throttle, bottom = full brake */
-        float fy = m_clampf((float)in->mouse_y / (float)SCR_H, 0.0f, 1.0f);
-        g->throttle = m_clampf((0.58f - fy) / 0.48f, 0.0f, 1.0f);
-        g->brake = m_clampf((fy - 0.68f) / 0.27f, 0.0f, 1.0f);
-    } else {
-        float target = up ? 1.0f : 0.0f;
-        float rate = target > g->kb_throttle ? 3.0f : 8.0f;
-        g->kb_throttle += m_clampf(target - g->kb_throttle, -rate * dt, rate * dt);
-        g->throttle = g->kb_throttle;
-        g->brake = down ? 1.0f : 0.0f;
-    }
+    /* top = full throttle, bottom = full brake */
+    g->throttle = m_clampf((0.58f - fy) / 0.48f, 0.0f, 1.0f);
+    g->brake = m_clampf((fy - 0.68f) / 0.27f, 0.0f, 1.0f);
+    if (in->zoom_in)
+        z += 1.5f * dt;
+    if (in->zoom_out)
+        z -= 1.5f * dt;
+    if (z != 0.0f)
+        g->zoom = m_clampf(g->zoom * (1.0f + z), 0.4f, 3.0f);
 }
 
 static void update_camera(Game *g, const Pose *pose, float dt)
@@ -85,7 +77,7 @@ static void update_camera(Game *g, const Pose *pose, float dt)
     V2 target = v2_add(focus, v2(m_clampf(s->frame.vel.x, -10.0f, 40.0f) * 0.28f,
                                  0.8f + m_clampf(s->frame.vel.y, -10.0f, 10.0f) * 0.1f));
     float k = m_minf(dt * 4.0f, 1.0f);
-    float w = m_clampf(16.0f + speed * 0.4f, 16.0f, 34.0f);
+    float w = m_clampf(16.0f + speed * 0.4f, 16.0f, 34.0f) / g->zoom;
     g->view.center = v2_add(g->view.center, v2_scale(v2_sub(target, g->view.center), k));
     g->view.width += (w - g->view.width) * m_minf(dt * 1.5f, 1.0f);
 }
@@ -158,7 +150,7 @@ unsigned game_update(Game *g, const GameInput *in, float dt)
         g->flash_t -= dt;
     if (in->toggle_gearbox) {
         g->sim.auto_shift = !g->sim.auto_shift;
-        say(g, g->sim.auto_shift ? "Automatic gearbox" : "Manual: E up, Q down", 2.0f);
+        say(g, g->sim.auto_shift ? "Automatic gearbox" : "Manual: W up, S down", 2.0f);
     }
     read_controls(g, in, dt);
     if (g->robot) {
@@ -184,7 +176,7 @@ unsigned game_update(Game *g, const GameInput *in, float dt)
             g->sim.hold_neutral = 0;
             g->sim.gear = g->sim.auto_shift ? 1 : 0;
             if (!g->sim.auto_shift)
-                say(g, "Neutral: press E for 1st gear", 2.5f);
+                say(g, "Neutral: press W for 1st gear", 2.5f);
         }
         break;
     case PH_RUNNING:

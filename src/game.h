@@ -8,8 +8,8 @@
 #include "hud.h"
 
 typedef struct {
-    int gas, brake;            /* keys held */
     int lean_fwd, lean_back;   /* keys held */
+    int zoom_in, zoom_out;     /* keys held */
     int shift_up, shift_down;  /* pressed this frame */
     int toggle_gearbox;        /* pressed this frame */
     int mouse_y;               /* pointer, 0..SCR_H-1 */
@@ -28,7 +28,7 @@ typedef struct {
     float crash_timer;
     int mouse_mode;
     int last_mouse_y;
-    float kb_throttle;
+    float zoom;  /* camera zoom, 1 = normal, bigger = closer; kept on restart */
     float throttle, brake; /* what the rider asked for this frame */
     int paused;
     int phase;

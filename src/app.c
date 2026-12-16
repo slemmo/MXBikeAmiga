@@ -247,12 +247,12 @@ static void race_frame(float dt)
 
     colours_for(&game.setup);
     memset(&gi, 0, sizeof(gi));
-    gi.gas = in->held[K_UP] || in->held[K_W];
-    gi.brake = in->held[K_DOWN] || in->held[K_S];
-    gi.lean_fwd = in->held[K_RIGHT] || in->held[K_D];
-    gi.lean_back = in->held[K_LEFT] || in->held[K_A];
-    gi.shift_up = in->pressed[K_E] || in->pressed[K_PERIOD];
-    gi.shift_down = in->pressed[K_Q] || in->pressed[K_COMMA];
+    gi.lean_fwd = in->held[K_D] || in->held[K_RIGHT];
+    gi.lean_back = in->held[K_A] || in->held[K_LEFT];
+    gi.shift_up = in->pressed[K_W] || in->pressed[K_UP];
+    gi.shift_down = in->pressed[K_S] || in->pressed[K_DOWN];
+    gi.zoom_in = in->held[K_Q];
+    gi.zoom_out = in->held[K_E];
     gi.toggle_gearbox = in->pressed[K_T];
     gi.mouse_y = in->my;
 
@@ -306,8 +306,8 @@ static void race_frame(float dt)
         ui_text_big(cx - 16, 64, C_ACCENT, s, 4);
         ui_panel(cx - 110, 104, 220, 58);
         ui_text_center(cx, 110, C_TEXT, "Pointer high = gas, low = brake");
-        ui_text_center(cx, 120, C_TEXT, "or Up = gas, Down = brake");
-        ui_text_center(cx, 136, C_TEXT_DIM, game.modern ? "Left/Right lean back/forward" : "Classic physics: no lean");
+        ui_text_center(cx, 120, C_TEXT, game.modern ? "A/D lean back/forward" : "Classic physics: no lean");
+        ui_text_center(cx, 136, C_TEXT_DIM, "W/S shift, Q/E zoom in/out");
         ui_text_center(cx, 146, C_TEXT_DIM, "Esc pause, R restart");
         break;
     }
@@ -804,13 +804,13 @@ static void options_frame(float dt)
     y += 22;
     ui_text(8, y, C_ACCENT, "Racing keys");
     y += 12;
-    ui_text(8, y, C_TEXT_DIM, "Mouse up/down  gas / brake");
+    ui_text(8, y, C_TEXT_DIM, "Pointer high/low  gas / brake");
     y += 10;
-    ui_text(8, y, C_TEXT_DIM, "Up/W, Down/S   gas / brake");
+    ui_text(8, y, C_TEXT_DIM, "W / S     shift up / down");
     y += 10;
-    ui_text(8, y, C_TEXT_DIM, "Left/A Right/D lean back / fwd");
+    ui_text(8, y, C_TEXT_DIM, "D / A     lean forward / back");
     y += 10;
-    ui_text(8, y, C_TEXT_DIM, "E or .  Q or , shift up / down");
+    ui_text(8, y, C_TEXT_DIM, "Q / E     zoom in / out");
     y += 10;
     ui_text(8, y, C_TEXT_DIM, "T gearbox, R restart, Esc pause");
     y += 10;

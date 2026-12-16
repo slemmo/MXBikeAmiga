@@ -25,15 +25,13 @@ An Amiga port of MX Bike, the side-view dirt bike physics game (Windows: [slemmo
 Press **F1** in the game to show how many milliseconds physics, drawing and the screen conversion take per frame. Those numbers tell us where to optimise.
 
 ## How to ride
-Same controls as the Win/Mac versions:
-
 | Control | Action |
 |---|---|
 | Pointer **height** (high = gas, low = brake) | Throttle and brake |
-| **Up / W** and **Down / S** | Keyboard throttle and brake (switches automatically) |
-| **Right / D** and **Left / A** | Lean forward / lean back |
+| **W** / **S** (or Up / Down) | Shift up / down (manual gearbox) |
+| **D** / **A** (or Right / Left) | Lean forward / lean back (Modern physics) |
+| **Q** / **E** | Zoom in / zoom out |
 | **T** | Automatic ↔ manual gearbox |
-| **E / .** and **Q / ,** (manual) | Shift up / down |
 | **R** | Restart · **Esc** or **P** pause · **F1** timings |
 
 After a crash the rider gets back on after a moment.
