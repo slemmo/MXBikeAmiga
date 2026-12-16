@@ -54,6 +54,7 @@ void bike_setup_default(BikeSetup *s)
     s->num_gears = 6;
     memcpy(s->gears, gears, sizeof(gears));
     s->color_hue = 0.07f;
+    strcpy(s->engine_sound, "two_stroke_250");
 }
 
 static float grip_mu(float slip_ratio)

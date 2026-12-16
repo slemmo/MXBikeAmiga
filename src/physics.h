@@ -41,6 +41,7 @@ typedef struct {
     int num_gears;
     float gears[MAX_GEARS];
     float color_hue;
+    char engine_sound[24]; /* kept for the Win/Mac versions; the Amiga has one engine sound */
 } BikeSetup;
 
 /* The Trailblazer 250, the default bike of the Win/Mac versions. */

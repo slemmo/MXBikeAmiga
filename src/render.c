@@ -38,7 +38,7 @@ static unsigned long mix(unsigned long a, unsigned long b, float t)
     return rgb(r, g, bl);
 }
 
-void render_palette(unsigned long *p)
+void render_palette(unsigned long *p, float body_hue, float jersey_hue, float helmet_hue)
 {
     int i;
     unsigned long top = rgb(64, 148, 196), bottom = rgb(250, 206, 160);
@@ -60,14 +60,14 @@ void render_palette(unsigned long *p)
     p[C_INNER] = rgb(48, 54, 64);
     p[C_METAL] = rgb(70, 76, 88);
     p[C_CHROME] = rgb(200, 205, 214);
-    p[C_BODY] = hsl(0.07f, 0.85f, 0.55f);
+    p[C_BODY] = hsl(body_hue, 0.85f, 0.55f);
     p[C_DARK] = rgb(32, 34, 40);
     p[C_ACCENT] = rgb(255, 138, 42);
     p[C_PLATE] = rgb(245, 245, 240);
-    p[C_JERSEY] = hsl(0.58f, 0.65f, 0.47f);
+    p[C_JERSEY] = hsl(jersey_hue, 0.65f, 0.47f);
     p[C_PANTS] = rgb(40, 44, 60);
     p[C_BOOT] = rgb(20, 20, 24);
-    p[C_HELMET] = hsl(0.07f, 0.8f, 0.55f);
+    p[C_HELMET] = hsl(helmet_hue, 0.8f, 0.55f);
     p[C_WHITE] = rgb(245, 245, 245);
     p[C_VISOR] = rgb(30, 40, 60);
     p[C_POST] = rgb(220, 220, 225);
@@ -80,7 +80,15 @@ void render_palette(unsigned long *p)
     p[C_GAUGE_BG] = rgb(70, 78, 92);
     p[C_RED] = rgb(235, 72, 64);
     p[C_ORANGE] = rgb(255, 138, 42);
+    p[C_BG] = rgb(22, 27, 36);
+    p[C_BUTTON] = rgb(44, 53, 70);
+    p[C_BUTTON_HOT] = rgb(62, 74, 96);
+    p[C_ACCENT_DIM] = rgb(170, 92, 30);
+    p[C_GRID] = rgb(196, 214, 228);
+    p[C_FIELD] = rgb(18, 22, 30);
 }
+
+unsigned long hsl_rgb(float h, float s, float l) { return hsl(h, s, l); }
 
 /* --------------------------------------------------------- primitives */
 
@@ -179,12 +187,25 @@ static void thick_px(unsigned char *buf, V2 a, V2 b, float w, int c)
 
 /* ------------------------------------------------------------- camera */
 
+void draw_line(unsigned char *buf, float x0, float y0, float x1, float y1, float w, int c)
+{
+    thick_px(buf, v2(x0, y0), v2(x1, y1), w, c);
+}
+
 static float ppm_of(const View *v) { return (float)SCR_W / v->width; }
 
 static V2 to_screen(const View *v, V2 w)
 {
     float ppm = ppm_of(v);
     return v2((w.x - v->center.x) * ppm + SCR_W * 0.5f, (v->center.y - w.y) * ppm + SCR_H * 0.5f);
+}
+
+V2 view_to_screen(const View *v, V2 w) { return to_screen(v, w); }
+
+V2 view_to_world(const View *v, float sx, float sy)
+{
+    float ppm = ppm_of(v);
+    return v2(v->center.x + (sx - SCR_W * 0.5f) / ppm, v->center.y - (sy - SCR_H * 0.5f) / ppm);
 }
 
 /* -------------------------------------------------- backdrop + terrain

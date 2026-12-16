@@ -17,9 +17,9 @@ CFLAGS   = -O2 -m68040 -mhard-float -fno-math-errno -fomit-frame-pointer -noixem
 LDFLAGS  = -noixemul -s
 HOSTCC  ?= cc
 
-SRC  = src/amiga_main.c src/game.c src/render.c src/hud.c src/physics.c src/track.c \
-       src/c2p.c src/engine_data.c src/vbl_stub.s
-CORE = src/game.c src/render.c src/hud.c src/physics.c src/track.c
+CORE = src/app.c src/builder.c src/editor.c src/ui.c src/storage.c src/bike.c src/json.c \
+       src/game.c src/render.c src/hud.c src/physics.c src/track.c
+SRC  = src/amiga_main.c $(CORE) src/c2p.c src/engine_data.c src/vbl_stub.s
 
 DOCKER_IMAGE = amigadev/crosstools:m68k-amigaos
 
@@ -35,16 +35,26 @@ docker:
 test: build/host_test
 	build/host_test data/tracks/*.json
 
-build/host_test: tests/host_test.c src/physics.c src/track.c src/*.h
+build/host_test: tests/host_test.c src/physics.c src/track.c src/json.c src/*.h
 	@mkdir -p build
-	$(HOSTCC) -O2 -Wall -o $@ tests/host_test.c src/physics.c src/track.c -lm
+	$(HOSTCC) -O2 -Wall -o $@ tests/host_test.c src/physics.c src/track.c src/json.c -lm
+
+# the menus, builder and editor on this computer with scripted input; files
+# go to a fresh temporary folder, screenshots to build/shots
+ui-test: build/host_app
+	D=$$(mktemp -d) && mkdir $$D/tracks && cp data/tracks/*.json $$D/tracks/ && \
+	build/host_app tests/ui_script.txt $$D/
+
+build/host_app: tests/host_app.c $(CORE) src/*.h
+	@mkdir -p build
+	$(HOSTCC) -O2 -Wall -o $@ tests/host_app.c $(CORE) -lm
 
 preview: build/render_preview
 	build/render_preview data/tracks/01_meadow_loop.json build/preview.ppm 14
 
-build/render_preview: tests/render_preview.c $(CORE) src/*.h
+build/render_preview: tests/render_preview.c src/render.c src/hud.c src/physics.c src/track.c src/json.c src/*.h
 	@mkdir -p build
-	$(HOSTCC) -O2 -Wall -o $@ tests/render_preview.c $(CORE) -lm
+	$(HOSTCC) -O2 -Wall -o $@ tests/render_preview.c src/render.c src/hud.c src/physics.c src/track.c src/json.c -lm
 
 # A Workbench disk with the program, its icon and the track. It also boots
 # straight into the game on an Amiga with no hard drive.
@@ -56,7 +66,8 @@ adf: build/MXBike
 	xdftool build/MXBike.adf write dist/MXBike.info MXBike.info
 	xdftool build/MXBike.adf write dist/Disk.info Disk.info
 	xdftool build/MXBike.adf makedir tracks
-	xdftool build/MXBike.adf write data/tracks/01_meadow_loop.json tracks/01_meadow_loop.json
+	for f in data/tracks/*.json; do xdftool build/MXBike.adf write $$f tracks/$$(basename $$f); done
+	xdftool build/MXBike.adf makedir data
 	xdftool build/MXBike.adf makedir s
 	xdftool build/MXBike.adf write dist/startup-sequence s/startup-sequence
 	xdftool build/MXBike.adf list
@@ -64,4 +75,4 @@ adf: build/MXBike
 clean:
 	rm -rf build
 
-.PHONY: all docker test preview adf clean
+.PHONY: all docker test ui-test preview adf clean

@@ -77,8 +77,6 @@ int hud_text(const HudInfo *h, HudText *out)
         put(&out[n++], 300 - 8 * (int)strlen(h->bike_name), 16, C_TEXT_DIM, h->bike_name);
     sprintf(s, "%2d fps", h->fps);
     put(&out[n++], 252, 244, C_TEXT_DIM, s);
-    if (h->crashed)
-        put(&out[n++], 160 - 4 * 7, 90, C_RED, "Crashed");
     if (!h->sound)
         put(&out[n++], 120, 244, C_TEXT_DIM, "no sound");
     if (h->debug)

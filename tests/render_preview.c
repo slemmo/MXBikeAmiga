@@ -68,7 +68,7 @@ int main(int argc, char **argv)
     hud.pointer = 0.3f;
     hud.fps = 25;
     hud_draw_chunky(buf, &hud);
-    render_palette(pal);
+    render_palette(pal, 0.07f, 0.58f, 0.07f);
     f = fopen(argv[2], "wb");
     fprintf(f, "P6\n%d %d\n255\n", SCR_W, SCR_H);
     for (i = 0; i < SCR_W * SCR_H; i++) {

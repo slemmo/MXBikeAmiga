@@ -47,14 +47,22 @@ enum {
     C_GAUGE_BG,
     C_RED,
     C_ORANGE,
+    C_BG,
+    C_BUTTON,
+    C_BUTTON_HOT,
+    C_ACCENT_DIM,
+    C_GRID,
+    C_FIELD,
     C_COUNT
 };
 
 /* the screen has 7 bitplanes */
 _Static_assert(C_COUNT <= 128, "palette must fit in 7 bitplanes");
 
-/* 0xRRGGBB for every palette index up to C_COUNT */
-void render_palette(unsigned long *rgb);
+/* 0xRRGGBB for every palette index up to C_COUNT, with the bike's and the
+ * rider's colours (hues 0..1) */
+void render_palette(unsigned long *rgb, float body_hue, float jersey_hue, float helmet_hue);
+unsigned long hsl_rgb(float h, float s, float l);
 
 typedef struct {
     V2 center; /* world point at the middle of the screen */
@@ -85,5 +93,8 @@ void render_bike(unsigned char *buf, const View *v, const Pose *p, const BikeSet
 
 /* simple 2D fills in screen pixels, used by the HUD too */
 void fill_rect(unsigned char *buf, int x, int y, int w, int h, int c);
+void draw_line(unsigned char *buf, float x0, float y0, float x1, float y1, float w, int c);
+V2 view_to_screen(const View *v, V2 w);
+V2 view_to_world(const View *v, float sx, float sy);
 
 #endif

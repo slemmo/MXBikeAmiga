@@ -1,0 +1,120 @@
+# Walks through every screen; run with make ui-test (screens: 0 menu,
+# 1 tracks, 2 bikes, 3 riders, 4 top ten, 5 options, 6 race, 7 builder,
+# 8 editor)
+frames 40
+expect 0
+move 120 40
+shot menu
+click 80 94
+expect 1
+key 0x4D
+key 0x4D
+shot tracks
+key 0x45
+expect 0
+click 80 111
+expect 2
+key 0x4D
+frames 30
+shot bikes
+key 0x45
+click 80 128
+expect 3
+frames 10
+click 240 106
+type ~~~~~Tester
+shot riders
+click 250 243
+expect 0
+click 80 189
+expect 4
+shot topten
+key 0x45
+click 80 206
+expect 5
+shot options
+key 0x45
+# a race on the Quarter Mile (last in the list), on the keyboard
+click 80 94
+key 0x4D
+key 0x4D
+key 0x4D
+key 0x4D
+key 0x4D
+key 0x44
+click 80 72
+expect 6
+frames 20
+shot countdown
+robot 1
+frames 140
+shot race
+frames 400
+shot finish
+robot 0
+click 214 95
+expect 0
+# bike builder
+click 80 150
+expect 7
+frames 30
+shot builder
+click 120 26
+click 100 72
+frames 20
+shot builder_geometry
+click 276 26
+shot builder_gears
+click 160 9
+type ~~~~~~~~~~~~~~~
+type ~~~~~~~~~~~~~~~
+type Dart Test
+click 244 245
+shot builder_saved
+click 293 245
+expect 0
+# track editor
+click 80 167
+expect 8
+frames 5
+shot editor
+move 160 142
+ldown
+move 180 120
+frames 10
+move 220 90
+frames 30
+lup
+shot editor_drawn
+click 20 8
+click 100 62
+type ~~~~~~~~~~~~~~~
+type ~~~~~~~~~~~~~~~
+type Hill Test
+shot editor_info
+click 260 210
+click 296 8
+shot editor_saved
+click 293 248
+expect 0
+# the saved bike and track are in the lists
+click 80 111
+expect 2
+shot bikes_end
+key 0x45
+click 80 94
+shot tracks_end
+key 0x45
+# a test ride from the editor on the new track
+click 80 167
+expect 8
+click 258 8
+expect 6
+frames 60
+shot editor_test
+key 0x45
+click 160 145
+expect 8
+click 293 248
+expect 0
+shot menu_end

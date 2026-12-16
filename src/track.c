@@ -1,151 +1,161 @@
 /* Track model (port of track.rs) plus a small reader for the JSON track
  * files the Windows and Mac versions use. */
 #include "track.h"
+#include "json.h"
+#include <stdio.h>
 #include <string.h>
 
 /* ---------------------------------------------------------------- JSON */
 
-static const char *skip_ws(const char *p)
-{
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
-        p++;
-    return p;
-}
-
-/* Finds "key": at the top level of the object and returns a pointer to the
- * value after the colon, or 0. Skips over nested strings so a key name
- * inside the description can't match. */
-static const char *find_key(const char *json, const char *key)
-{
-    size_t kl = strlen(key);
-    const char *p = json;
-    int depth = 0;
-    while (*p) {
-        if (*p == '"') {
-            const char *s = p + 1;
-            const char *e = s;
-            while (*e && *e != '"') {
-                if (*e == '\\' && e[1])
-                    e++;
-                e++;
-            }
-            if (!*e)
-                return 0;
-            if (depth == 1 && (size_t)(e - s) == kl && memcmp(s, key, kl) == 0) {
-                const char *q = skip_ws(e + 1);
-                if (*q == ':')
-                    return skip_ws(q + 1);
-            }
-            p = e + 1;
-            continue;
-        }
-        if (*p == '{' || *p == '[')
-            depth++;
-        else if (*p == '}' || *p == ']')
-            depth--;
-        p++;
-    }
-    return 0;
-}
-
-static const char *parse_number(const char *p, float *out)
-{
-    int neg = 0;
-    double v = 0.0;
-    if (*p == '-') {
-        neg = 1;
-        p++;
-    }
-    if (*p < '0' || *p > '9')
-        return 0;
-    while (*p >= '0' && *p <= '9')
-        v = v * 10.0 + (*p++ - '0');
-    if (*p == '.') {
-        double f = 0.1;
-        p++;
-        while (*p >= '0' && *p <= '9') {
-            v += (*p++ - '0') * f;
-            f *= 0.1;
-        }
-    }
-    if (*p == 'e' || *p == 'E') {
-        int eneg = 0, e = 0;
-        p++;
-        if (*p == '+' || *p == '-')
-            eneg = *p++ == '-';
-        while (*p >= '0' && *p <= '9')
-            e = e * 10 + (*p++ - '0');
-        while (e-- > 0)
-            v = eneg ? v * 0.1 : v * 10.0;
-    }
-    *out = (float)(neg ? -v : v);
-    return p;
-}
-
-static int get_bool(const char *json, const char *key, int dflt)
-{
-    const char *p = find_key(json, key);
-    if (!p)
-        return dflt;
-    if (strncmp(p, "true", 4) == 0)
-        return 1;
-    if (strncmp(p, "false", 5) == 0)
-        return 0;
-    return dflt;
-}
-
-static float get_num(const char *json, const char *key, float dflt)
-{
-    float v;
-    const char *p = find_key(json, key);
-    if (!p || !parse_number(p, &v))
-        return dflt;
-    return v;
-}
-
 int track_parse_json(Track *t, const char *json, float *heights)
 {
-    const char *p;
+    const char *obj = json;
+    while (*obj && *obj != '{')
+        obj++;
     memset(t, 0, sizeof(*t));
-    strcpy(t->name, "Track");
-    p = find_key(json, "name");
-    if (p && *p == '"') {
-        int i = 0;
-        p++;
-        while (*p && *p != '"' && i < (int)sizeof(t->name) - 1) {
-            if (*p == '\\' && p[1])
-                p++;
-            t->name[i++] = *p++;
-        }
-        t->name[i] = 0;
-    }
-    t->laps = (int)get_num(json, "laps", 2.0f);
-    t->allow_remount = get_bool(json, "allow_remount", 1);
-    t->looped = get_bool(json, "looped", 1);
-    t->spacing = get_num(json, "spacing", 0.5f);
+    if (!json_str(obj, "name", t->name, sizeof(t->name)))
+        strcpy(t->name, "Track");
+    json_str(obj, "description", t->description, sizeof(t->description));
+    t->laps = (int)json_num(obj, "laps", 2.0f);
+    if (t->laps < 1)
+        t->laps = 1;
+    t->allow_remount = json_bool(obj, "allow_remount", 1);
+    t->looped = json_bool(obj, "looped", 1);
+    t->spacing = json_num(obj, "spacing", 0.5f);
     if (t->spacing < 0.05f)
         t->spacing = 0.5f;
     t->heights = heights;
-    p = find_key(json, "heights");
-    if (!p || *p != '[')
-        return -1;
-    p = skip_ws(p + 1);
-    while (*p && *p != ']') {
-        float v;
-        const char *q = parse_number(p, &v);
-        if (!q)
-            return -2;
-        if (t->n >= TRACK_MAX_SAMPLES)
-            return -3;
-        heights[t->n++] = v;
-        p = skip_ws(q);
-        if (*p == ',')
-            p = skip_ws(p + 1);
-    }
-    return t->n >= 8 ? 0 : -4;
+    t->n = json_nums(obj, "heights", heights, TRACK_MAX_SAMPLES);
+    return t->n >= 8 ? 0 : -1;
 }
 
-/* --------------------------------------------------------------- model */
+int track_to_json(const Track *t, char *buf, int size)
+{
+    JsonOut w;
+    int i;
+    jw_begin(&w, buf, size);
+    jw_obj(&w);
+    jw_key(&w, "name"); jw_str(&w, t->name);
+    jw_key(&w, "description"); jw_str(&w, t->description);
+    jw_key(&w, "laps"); jw_int(&w, t->laps);
+    jw_key(&w, "allow_remount"); jw_bool(&w, t->allow_remount);
+    jw_key(&w, "looped"); jw_bool(&w, t->looped);
+    jw_key(&w, "spacing"); jw_num(&w, t->spacing);
+    jw_key(&w, "heights");
+    jw_arr(&w);
+    for (i = 0; i < t->n; i++)
+        jw_num(&w, t->heights[i]);
+    jw_end_arr(&w);
+    jw_end_obj(&w);
+    return jw_done(&w);
+}
+
+void track_flat(Track *t, const char *name, float length, float *heights)
+{
+    int i, n = (int)(length / 0.5f + 0.5f);
+    memset(t, 0, sizeof(*t));
+    strncpy(t->name, name, sizeof(t->name) - 1);
+    t->laps = 2;
+    t->allow_remount = 1;
+    t->looped = 1;
+    t->spacing = 0.5f;
+    t->n = n < 8 ? 8 : n;
+    t->heights = heights;
+    for (i = 0; i < t->n; i++)
+        heights[i] = 0.0f;
+}
+
+void track_close_loop(Track *t, float blend_m)
+{
+    int n = t->n, k, j;
+    float offset;
+    if (n < 4 || !t->looped)
+        return;
+    k = (int)(blend_m / t->spacing);
+    if (k < 2) k = 2;
+    if (k > n - 1) k = n - 1;
+    offset = t->heights[0] - t->heights[n - 1];
+    for (j = 0; j < k; j++) {
+        float tt = (float)(j + 1) / (float)k;
+        float s = tt * tt * (3.0f - 2.0f * tt);
+        t->heights[n - k + j] += offset * s;
+    }
+}
+
+void track_set_length(Track *t, float meters)
+{
+    int n, i;
+    float last;
+    meters = m_clampf(meters, TRACK_MIN_LENGTH, TRACK_MAX_LENGTH);
+    n = (int)(meters / t->spacing + 0.5f);
+    if (n > TRACK_MAX_SAMPLES)
+        n = TRACK_MAX_SAMPLES;
+    last = t->n ? t->heights[t->n - 1] : 0.0f;
+    for (i = t->n; i < n; i++)
+        t->heights[i] = last;
+    t->n = n;
+    track_close_loop(t, 15.0f);
+}
+
+void sanitize_name(const char *s, char *out, int size)
+{
+    int n = 0, i, start = 0;
+    for (; *s && n < size - 2; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'))
+            out[n++] = (char)c;
+        else if (c >= 'A' && c <= 'Z')
+            out[n++] = (char)(c + 32);
+        else
+            out[n++] = '_';
+    }
+    out[n] = 0;
+    /* Rust works on chars: a non-ASCII char (one Latin-1 byte here, more in
+     * UTF-8) becomes one '_' in both, so names stay the same */
+    while (n > 0 && out[n - 1] == '_')
+        out[--n] = 0;
+    while (out[start] == '_')
+        start++;
+    if (start)
+        for (i = 0; i <= n - start; i++)
+            out[i] = out[i + start];
+    if (!out[0])
+        strcpy(out, "untitled");
+    else if (!strcmp(out, "con") || !strcmp(out, "prn") || !strcmp(out, "aux") || !strcmp(out, "nul") ||
+             ((!strncmp(out, "com", 3) || !strncmp(out, "lpt", 3)) && strlen(out) == 4 && out[3] >= '1' &&
+              out[3] <= '9'))
+        strcat(out, "_");
+}
+
+static unsigned long long fnv(unsigned long long h, unsigned long v)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        h ^= (v >> (8 * i)) & 0xff;
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+void track_key(const Track *t, char *out, int size)
+{
+    unsigned long long h = 0xcbf29ce484222325ULL;
+    union { float f; unsigned long u; } sp;
+    char name[80];
+    int i;
+    h = fnv(h, (unsigned long)t->laps);
+    h = fnv(h, (unsigned long)(t->looped ? 1 : 0));
+    sp.f = t->spacing;
+    h = fnv(h, sp.u);
+    for (i = 0; i < t->n; i++) {
+        /* f32 maths as in Rust: the store rounds the FPU's extended result */
+        volatile float v = t->heights[i] * 100.0f;
+        float r = v >= 0.0f ? m_floorf(v + 0.5f) : -m_floorf(-v + 0.5f);
+        h = fnv(h, (unsigned long)(long)r);
+    }
+    sanitize_name(t->name, name, sizeof(name));
+    snprintf(out, size, "%s-%08lx%08lx", name, (unsigned long)(h >> 32), (unsigned long)(h & 0xffffffffUL));
+}
 
 float track_length(const Track *t) { return t->spacing * (float)t->n; }
 
@@ -251,6 +261,11 @@ int track_circle_contact(const Track *t, V2 c, float r, Contact *out)
 
 float track_start_x(const Track *t) { return t->looped ? -2.5f : 3.0f; }
 
+float track_finish_x(const Track *t)
+{
+    return t->looped ? track_length(t) * (float)track_laps(t) : track_length(t) - 5.0f;
+}
+
 int track_lap_at(const Track *t, float x)
 {
     int lap;
@@ -259,5 +274,5 @@ int track_lap_at(const Track *t, float x)
     if (x < 0.0f)
         return 1;
     lap = (int)(x / track_length(t)) + 1;
-    return lap;
+    return lap > track_laps(t) ? track_laps(t) : lap;
 }
