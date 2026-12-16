@@ -34,7 +34,7 @@ void builder_open(const BikeSetup *b)
     confirm_exit = 0;
     status_t = 0.0f;
     preview_reset(&pv, &setup, 0.6f, riders[cur_rider].weight);
-    screen = S_BUILDER;
+    cur_screen = S_BUILDER;
 }
 
 static int save(void)
@@ -194,7 +194,7 @@ void builder_frame(float dt)
         if (!bike_equal(&setup, &original))
             confirm_exit = 1;
         else
-            screen = S_MENU;
+            cur_screen = S_MENU;
     }
     if (confirm_exit) {
         ui.block = 0;
@@ -203,11 +203,11 @@ void builder_frame(float dt)
         if (ui_button(60, 124, 62, 16, "Save")) {
             confirm_exit = 0;
             if (save())
-                screen = S_MENU;
+                cur_screen = S_MENU;
         }
         if (ui_button(129, 124, 62, 16, "Discard")) {
             confirm_exit = 0;
-            screen = S_MENU;
+            cur_screen = S_MENU;
         }
         if (ui_button(198, 124, 62, 16, "Cancel"))
             confirm_exit = 0;

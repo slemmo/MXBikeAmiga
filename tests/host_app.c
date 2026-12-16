@@ -28,7 +28,7 @@
 
 static unsigned long palette[256];
 static unsigned char chunky[SCR_W * SCR_H];
-static Input input;
+static UiInput input;
 static AppIO io;
 static int running = 1;
 static const char *base;
@@ -220,8 +220,8 @@ int main(int argc, char **argv)
             sscanf(line, "%*s %d", &app_robot);
         } else if (!strcmp(cmd, "expect")) {
             sscanf(line, "%*s %d", &a);
-            if (screen != a) {
-                fprintf(stderr, "line %d: expected screen %d, on %d\n", lineno, a, screen);
+            if (cur_screen != a) {
+                fprintf(stderr, "line %d: expected cur_screen %d, on %d\n", lineno, a, cur_screen);
                 failed = 1;
             }
         }

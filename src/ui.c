@@ -5,7 +5,7 @@
 
 Ui ui;
 
-void ui_begin(unsigned char *buf, const Input *in, float dt)
+void ui_begin(unsigned char *buf, const UiInput *in, float dt)
 {
     ui.buf = buf;
     ui.in = in;
@@ -137,7 +137,7 @@ void ui_panel(int x, int y, int w, int h)
 
 int ui_hit(int x, int y, int w, int h)
 {
-    const Input *in = ui.in;
+    const UiInput *in = ui.in;
     return in->mx >= x && in->mx < x + w && in->my >= y && in->my < y + h;
 }
 
@@ -201,7 +201,7 @@ int ui_toggle(int x, int y, int w, int h, const char *label, int *v)
 
 int ui_text_field(int x, int y, int w, char *s, int size)
 {
-    const Input *in = ui.in;
+    const UiInput *in = ui.in;
     int changed = 0, n, i, first, max = (w - 6) / CH;
     if (!ui.block && in->lmb_pressed && !ui.clicked) {
         if (ui_hit(x, y, w, 12)) {

@@ -51,7 +51,7 @@ void editor_open(const Track *t)
     info_open = confirm_exit = dirty = 0;
     say("Drag on the ground to draw it");
     status_t = 6.0f;
-    screen = S_EDITOR;
+    cur_screen = S_EDITOR;
 }
 
 static void push_undo(void)
@@ -255,7 +255,7 @@ static void draw_minimap(int allow)
 
 /* --------------------------------------------------------------- input */
 
-static void world_input(const Input *in, float dt)
+static void world_input(const UiInput *in, float dt)
 {
     V2 mw = view_to_world(&view, (float)in->mx, (float)in->my);
     int in_world = in->my >= TOP && in->my < BOTTOM;
@@ -419,7 +419,7 @@ static void info_dialog(void)
 
 void editor_frame(float dt)
 {
-    const Input *in = ui.in;
+    const UiInput *in = ui.in;
     unsigned char *buf = ui.buf;
     int modal = info_open || confirm_exit;
     char s[48];
@@ -495,7 +495,7 @@ void editor_frame(float dt)
         if (dirty)
             confirm_exit = 1;
         else
-            screen = S_MENU;
+            cur_screen = S_MENU;
     }
 
     if (!modal && !ui_typing()) {
@@ -517,11 +517,11 @@ void editor_frame(float dt)
         if (ui_button(60, 124, 62, 16, "Save")) {
             confirm_exit = 0;
             if (save())
-                screen = S_MENU;
+                cur_screen = S_MENU;
         }
         if (ui_button(129, 124, 62, 16, "Discard")) {
             confirm_exit = 0;
-            screen = S_MENU;
+            cur_screen = S_MENU;
         }
         if (ui_button(198, 124, 62, 16, "Cancel"))
             confirm_exit = 0;

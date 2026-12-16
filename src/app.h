@@ -21,13 +21,13 @@ typedef struct {
 /* Returns 0 if the game files can't be read. */
 int app_init(void);
 /* Draws one frame into buf; returns 0 when the player quits. */
-int app_frame(unsigned char *buf, const Input *in, float dt, AppIO *io);
+int app_frame(unsigned char *buf, const UiInput *in, float dt, AppIO *io);
 
 /* --- shared by the screens (app.c, builder.c, editor.c) */
 
 enum { S_MENU, S_TRACKS, S_BIKES, S_RIDERS, S_TOPTEN, S_OPTIONS, S_RACE, S_BUILDER, S_EDITOR };
 
-extern int screen;
+extern int cur_screen;
 extern int app_robot; /* races are ridden by the robot (tests) */
 extern int cur_track, cur_bike, cur_rider;
 

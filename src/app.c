@@ -5,11 +5,11 @@
 #include <stdio.h>
 #include <string.h>
 
-int screen;
+int cur_screen;
 int app_robot;
 int cur_track, cur_bike, cur_rider;
 
-static const Input *in;
+static const UiInput *in;
 static AppIO *aio;
 static int want_quit;
 
@@ -85,8 +85,8 @@ void preview_draw(Preview *p, const BikeSetup *b, int x, int y, int w, int h, in
 {
     Pose pose;
     View v;
-    /* 3.6 m across, or more so that 2.3 m fit from top to bottom */
-    float width_m = m_maxf(3.6f, 2.3f * (float)w / (float)h);
+    /* 3.6 m across, or more so that 2.7 m fit from top to bottom */
+    float width_m = m_maxf(3.6f, 2.7f * (float)w / (float)h);
     float ppm = (float)w / width_m, height_m = width_m * (float)h / (float)w;
     int gy, i;
     V2 c;
@@ -201,7 +201,7 @@ void race_start(const Track *t, const BikeSetup *b, int test_mode, int back)
     race_back = back;
     race_placed = 0;
     race_nscores = test_mode ? 0 : load_scores(t, race_scores);
-    screen = S_RACE;
+    cur_screen = S_RACE;
 }
 
 static void draw_top_ten(int x, int y, int w, const char *track_name, const Score *s, int n, int highlight)
@@ -232,7 +232,7 @@ static void draw_top_ten(int x, int y, int w, const char *track_name, const Scor
 
 static void race_exit(void)
 {
-    screen = race_back;
+    cur_screen = race_back;
     aio->engine_on = 0;
 }
 
@@ -436,7 +436,7 @@ static void menu_frame(float dt)
         open_list(S_TOPTEN);
     y += 17;
     if (ui_button(x, y, w, 14, "Options"))
-        screen = S_OPTIONS;
+        cur_screen = S_OPTIONS;
     y += 22;
     if (ui_button(x, y, w, 14, "Quit") || ui_key(K_Q))
         want_quit = 1;
@@ -459,7 +459,7 @@ static int topten_track;
 
 static void open_list(int which)
 {
-    screen = which;
+    cur_screen = which;
     list_cursor = which == S_TRACKS ? cur_track : which == S_BIKES ? cur_bike : which == S_RIDERS ? cur_rider : 0;
     if (which == S_TOPTEN)
         topten_track = cur_track;
@@ -582,10 +582,10 @@ static void tracks_frame(float dt)
         cur_track = list_cursor;
         strcpy(settings.track, tracks[cur_track].track.name);
         save_settings();
-        screen = S_MENU;
+        cur_screen = S_MENU;
     }
     if (ui_button(x + 76, 226, 70, 14, "Back") || ui_key(K_ESC))
-        screen = S_MENU;
+        cur_screen = S_MENU;
     ui_pointer();
 }
 
@@ -624,10 +624,10 @@ static void bikes_frame(float dt)
         cur_bike = list_cursor;
         strcpy(settings.bike, bikes[cur_bike].bike.name);
         save_settings();
-        screen = S_MENU;
+        cur_screen = S_MENU;
     }
     if (ui_button(x + 76, 226, 70, 14, "Back") || ui_key(K_ESC))
-        screen = S_MENU;
+        cur_screen = S_MENU;
     ui_pointer();
 }
 
@@ -718,12 +718,12 @@ static void riders_frame(float dt)
         strcpy(settings.rider, riders[cur_rider].name);
         save_settings();
         rider_editing = -1;
-        screen = S_MENU;
+        cur_screen = S_MENU;
     }
     if (ui_button(x + 76, 236, 70, 14, "Back") || ui_key(K_ESC)) {
         rider_commit();
         rider_editing = -1;
-        screen = S_MENU;
+        cur_screen = S_MENU;
     }
     ui_pointer();
 }
@@ -747,7 +747,7 @@ static void topten_frame(float dt)
         ui_fit(fit, tracks[topten_track].track.name, 130);
         ui_text_center(228, 4, C_TEXT, fit);
     }
-    if (loaded_for != topten_track || screen != S_TOPTEN) {
+    if (loaded_for != topten_track || cur_screen != S_TOPTEN) {
         n = load_scores(&tracks[topten_track].track, cache);
         loaded_for = topten_track;
     }
@@ -755,7 +755,7 @@ static void topten_frame(float dt)
     ui_text(6, 176, C_TEXT_DIM, "M = Modern physics,");
     ui_text(6, 186, C_TEXT_DIM, "Cl = Classic physics.");
     if (ui_button(244, 236, 70, 14, "Back") || ui_key(K_ESC)) {
-        screen = S_MENU;
+        cur_screen = S_MENU;
         loaded_for = -1;
     }
     ui_pointer();
@@ -817,7 +817,7 @@ static void options_frame(float dt)
     ui_text(8, y, C_TEXT_DIM, "F1 timings");
     if (ui_button(244, 236, 70, 14, "Back") || ui_key(K_ESC)) {
         save_settings();
-        screen = S_MENU;
+        cur_screen = S_MENU;
     }
     (void)changed;
     ui_pointer();
@@ -837,18 +837,18 @@ int app_init(void)
     i = find_rider(settings.rider);
     cur_rider = i >= 0 ? i : 0;
     demo_init();
-    screen = S_MENU;
+    cur_screen = S_MENU;
     return 1;
 }
 
-int app_frame(unsigned char *buf, const Input *input, float dt, AppIO *io)
+int app_frame(unsigned char *buf, const UiInput *input, float dt, AppIO *io)
 {
     in = input;
     aio = io;
     ui_begin(buf, input, dt);
-    if (screen != S_RACE)
+    if (cur_screen != S_RACE)
         io->engine_on = 0;
-    switch (screen) {
+    switch (cur_screen) {
     case S_MENU: menu_frame(dt); break;
     case S_TRACKS: tracks_frame(dt); break;
     case S_BIKES: bikes_frame(dt); break;

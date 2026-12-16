@@ -25,11 +25,11 @@ typedef struct {
     unsigned char pressed[128];         /* keys pressed this frame */
     unsigned char typed[16];            /* characters typed (8 = backspace) */
     int ntyped;
-} Input;
+} UiInput;
 
 typedef struct {
     unsigned char *buf;
-    const Input *in;
+    const UiInput *in;
     float time;
     int block;        /* widgets draw but don't react (a dialog is open) */
     const void *focus;  /* text field being typed in */
@@ -39,7 +39,7 @@ typedef struct {
 
 extern Ui ui;
 
-void ui_begin(unsigned char *buf, const Input *in, float dt);
+void ui_begin(unsigned char *buf, const UiInput *in, float dt);
 int ui_typing(void);
 int ui_key(int k); /* pressed this frame, and not typing in a field */
 

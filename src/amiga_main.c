@@ -1,4 +1,4 @@
-/* MX Bike for the Amiga: tech demo.
+/* MX Bike for the Amiga: the platform side (display, input, sound, files).
  *
  * Starts from Workbench or the Shell. Opens its own 320x256 AGA screen with
  * 256 colours and two screen buffers, draws each frame into a chunky buffer
@@ -31,12 +31,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "game.h"
+#include <proto/keymap.h>
+#include "app.h"
+#include "plat.h"
 #include "c2p.h"
 #include "engine_data.h"
 
-#define TRACK_PATH "PROGDIR:tracks/01_meadow_loop.json"
-#define TRACK_JSON_MAX 65536
 
 extern struct ExecBase *SysBase;
 struct IntuitionBase *IntuitionBase;
@@ -45,7 +45,7 @@ struct Device *TimerBase;
 
 static volatile struct Custom *const hw = (volatile struct Custom *)0xdff000;
 
-static const char version[] = "$VER: MXBike 0.1 (16.12.2026) tech demo";
+static const char version[] = "$VER: MXBike 0.2 (16.12.2026)";
 
 /* ------------------------------------------------------------ globals */
 
@@ -54,10 +54,6 @@ static struct Window *window;
 static struct TextFont *font;
 static UWORD *blank_pointer;
 static unsigned char *chunky;
-static char *json_text;
-static float track_heights[TRACK_MAX_SAMPLES];
-static Track track;
-static Game game;
 
 static struct MsgPort *timer_port;
 static struct timerequest *timer_req;
@@ -109,18 +105,88 @@ static double eclock_now(void)
     return ((double)ev.ev_hi * 4294967296.0 + (double)ev.ev_lo) / (double)eclock_freq;
 }
 
-static int load_track(void)
+/* ------------------------------------------------------------- files */
+
+const char *plat_base(void) { return "PROGDIR:"; }
+
+long plat_read_file(const char *path, char *buf, long max)
 {
-    BPTR fh = Open((CONST_STRPTR)TRACK_PATH, MODE_OLDFILE);
+    BPTR fh = Open((CONST_STRPTR)path, MODE_OLDFILE);
     LONG n;
     if (!fh)
-        return 0;
-    n = Read(fh, json_text, TRACK_JSON_MAX - 1);
+        return -1;
+    n = Read(fh, buf, max - 1);
     Close(fh);
-    if (n <= 0)
+    if (n < 0)
+        return -1;
+    buf[n] = 0;
+    return n;
+}
+
+int plat_write_file(const char *path, const char *buf, long len)
+{
+    BPTR fh = Open((CONST_STRPTR)path, MODE_NEWFILE);
+    LONG n;
+    if (!fh)
+        return -1;
+    n = Write(fh, (APTR)buf, len);
+    Close(fh);
+    return n == len ? 0 : -1;
+}
+
+int plat_delete_file(const char *path) { return DeleteFile((CONST_STRPTR)path) ? 0 : -1; }
+
+void plat_mkdir(const char *path)
+{
+    BPTR l = Lock((CONST_STRPTR)path, ACCESS_READ);
+    if (!l)
+        l = CreateDir((CONST_STRPTR)path);
+    if (l)
+        UnLock(l);
+}
+
+int plat_list_dir(const char *dir, char (*names)[64], int max)
+{
+    struct FileInfoBlock *fib;
+    BPTR l = Lock((CONST_STRPTR)dir, ACCESS_READ);
+    int n = 0;
+    if (!l)
         return 0;
-    json_text[n] = 0;
-    return track_parse_json(&track, json_text, track_heights) == 0;
+    fib = AllocDosObject(DOS_FIB, NULL);
+    if (fib && Examine(l, fib)) {
+        while (n < max && ExNext(l, fib)) {
+            if (fib->fib_DirEntryType < 0 && strlen((char *)fib->fib_FileName) < 64)
+                strcpy(names[n++], (char *)fib->fib_FileName);
+        }
+    }
+    if (fib)
+        FreeDosObject(DOS_FIB, fib);
+    UnLock(l);
+    return n;
+}
+
+void plat_today(char *out)
+{
+    /* days since 1 January 1978 to a date */
+    struct DateStamp ds;
+    long days, y = 1978, m;
+    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    DateStamp(&ds);
+    days = ds.ds_Days;
+    for (;;) {
+        int leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        if (days < 365 + leap)
+            break;
+        days -= 365 + leap;
+        y++;
+    }
+    for (m = 0; m < 12; m++) {
+        int len = mdays[m] + (m == 1 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0));
+        if (days < len)
+            break;
+        days -= len;
+    }
+    sprintf(out, "%04ld-%02ld-%02ld", y, m + 1, days + 1);
 }
 
 /* -------------------------------------------------------------- sound */
@@ -253,14 +319,47 @@ static UWORD *cmove(UWORD *c, UWORD reg, UWORD val)
 
 #define REG(r) ((UWORD)((ULONG) & ((struct Custom *)0)->r))
 
+static UWORD *copper_pal; /* where the colours sit in the list */
+
+/* 256 colours: each of the 8 banks of 32 takes the high nibbles, then (with
+ * LOCT set) the low nibbles. Rewriting it in place changes the colours on
+ * screen. */
+static UWORD *write_palette(UWORD *c, const unsigned long *rgb)
+{
+    int i, bank;
+    for (bank = 0; bank < 8; bank++) {
+        c = cmove(c, REG(bplcon3), (UWORD)((bank << 13) | 0x0c20));
+        for (i = 0; i < 32; i++) {
+            unsigned long v = rgb[bank * 32 + i];
+            UWORD hi = (UWORD)(((v >> 12) & 0xf00) | ((v >> 8) & 0x0f0) | ((v >> 4) & 0x00f));
+            c = cmove(c, (UWORD)(REG(color[0]) + 2 * i), hi);
+        }
+        c = cmove(c, REG(bplcon3), (UWORD)((bank << 13) | 0x0e20));
+        for (i = 0; i < 32; i++) {
+            unsigned long v = rgb[bank * 32 + i];
+            UWORD lo = (UWORD)(((v >> 8) & 0xf00) | ((v >> 4) & 0x0f0) | (v & 0x00f));
+            c = cmove(c, (UWORD)(REG(color[0]) + 2 * i), lo);
+        }
+    }
+    return c;
+}
+
+void plat_set_palette(const unsigned long *rgb, int n)
+{
+    static unsigned long all[256];
+    memcpy(all, rgb, sizeof(unsigned long) * (n > 256 ? 256 : n));
+    if (copper_pal)
+        write_palette(copper_pal, all);
+}
+
 static void build_copper(void)
 {
     unsigned long rgb[256];
     UWORD *c = copper;
-    int i, bank;
+    int i;
 
     memset(rgb, 0, sizeof(rgb));
-    render_palette(rgb);
+    render_palette(rgb, 0.07f, 0.58f, 0.07f);
 
     c = cmove(c, REG(fmode), 3);           /* 64-bit bitplane fetch */
     c = cmove(c, REG(bplcon0), 0x7201);    /* 7 bitplanes, colour on, ECSENA */
@@ -277,22 +376,8 @@ static void build_copper(void)
         c = cmove(c, REG(sprpt[i]), (UWORD)((ULONG)null_sprite >> 16));
         c = cmove(c, (UWORD)(REG(sprpt[i]) + 2), (UWORD)((ULONG)null_sprite & 0xffff));
     }
-    /* 256 colours: each of the 8 banks of 32 takes the high nibbles, then
-     * (with LOCT set) the low nibbles */
-    for (bank = 0; bank < 8; bank++) {
-        c = cmove(c, REG(bplcon3), (UWORD)((bank << 13) | 0x0c20));
-        for (i = 0; i < 32; i++) {
-            unsigned long v = rgb[bank * 32 + i];
-            UWORD hi = (UWORD)(((v >> 12) & 0xf00) | ((v >> 8) & 0x0f0) | ((v >> 4) & 0x00f));
-            c = cmove(c, (UWORD)(REG(color[0]) + 2 * i), hi);
-        }
-        c = cmove(c, REG(bplcon3), (UWORD)((bank << 13) | 0x0e20));
-        for (i = 0; i < 32; i++) {
-            unsigned long v = rgb[bank * 32 + i];
-            UWORD lo = (UWORD)(((v >> 8) & 0xf00) | ((v >> 4) & 0x0f0) | (v & 0x00f));
-            c = cmove(c, (UWORD)(REG(color[0]) + 2 * i), lo);
-        }
-    }
+    copper_pal = c;
+    c = write_palette(c, rgb);
     c = cmove(c, REG(bplcon3), 0x0c20); /* border blank: black border */
     copper_bplpt = c;
     for (i = 0; i < 8; i++) {
@@ -447,97 +532,83 @@ static void close_display(void)
             FreeMem(planes_mem[i], 7 * PLANE_SIZE);
 }
 
-/* HUD text with the system's topaz 8 font, drawn into the chunky buffer
- * (much faster than Text() on a 7-bitplane screen) */
-static void glyph_text(unsigned char *buf, int x, int y, int pen, const char *str)
-{
-    const UBYTE *data;
-    const ULONG *loc;
-    int lo, hi, mod, h;
-    if (!font)
-        return;
-    data = (const UBYTE *)font->tf_CharData;
-    loc = (const ULONG *)font->tf_CharLoc;
-    lo = font->tf_LoChar;
-    hi = font->tf_HiChar;
-    mod = font->tf_Modulo;
-    h = font->tf_YSize;
-    for (; *str; str++, x += font->tf_XSize) {
-        int ch = (unsigned char)*str, r, i, off, w;
-        if (ch < lo || ch > hi)
-            ch = hi + 1; /* the font's "unknown" glyph */
-        off = (int)(loc[ch - lo] >> 16);
-        w = (int)(loc[ch - lo] & 0xffff);
-        for (r = 0; r < h; r++) {
-            int yy = y + r;
-            unsigned char *dst;
-            if (yy < 0 || yy >= SCR_H)
-                continue;
-            dst = buf + yy * SCR_W;
-            for (i = 0; i < w; i++) {
-                int bit = off + i, xx = x + i;
-                if ((data[r * mod + (bit >> 3)] & (0x80 >> (bit & 7))) && xx >= 0 && xx < SCR_W)
-                    dst[xx] = (unsigned char)pen;
-            }
-        }
-    }
-}
+/* the ROM's topaz 8, for all text (drawn into the chunky buffer) */
+static PlatFont pfont;
 
-static void draw_text(unsigned char *buf, const HudText *t, int n)
+const PlatFont *plat_font(void)
 {
-    int i;
-    for (i = 0; i < n; i++) {
-        glyph_text(buf, t[i].x + 1, t[i].y + 1, C_DARK, t[i].text);
-        glyph_text(buf, t[i].x, t[i].y, t[i].pen, t[i].text);
-    }
+    if (!font)
+        return NULL;
+    pfont.data = (const unsigned char *)font->tf_CharData;
+    pfont.loc = (const unsigned long *)font->tf_CharLoc;
+    pfont.lo = font->tf_LoChar;
+    pfont.hi = font->tf_HiChar;
+    pfont.modulo = font->tf_Modulo;
+    pfont.height = font->tf_YSize;
+    pfont.width = font->tf_XSize;
+    return &pfont;
 }
 
 /* ------------------------------------------------------------ input */
 
-static unsigned char keys[128];
+struct Library *KeymapBase;
+static UiInput input;
 
-enum {
-    K_ESC = 0x45, K_UP = 0x4C, K_DOWN = 0x4D, K_RIGHT = 0x4E, K_LEFT = 0x4F,
-    K_W = 0x11, K_S = 0x21, K_A = 0x20, K_D = 0x22, K_R = 0x13, K_T = 0x14,
-    K_E = 0x12, K_Q = 0x10, K_P = 0x19, K_PERIOD = 0x39, K_COMMA = 0x38, K_F1 = 0x50
-};
-
-/* returns 0 when the player wants to quit */
-static int poll_input(GameInput *in, int *show_debug)
+static void poll_input(int *show_debug)
 {
     struct IntuiMessage *msg;
-    int run = 1;
-    memset(in, 0, sizeof(*in));
+    memset(input.pressed, 0, sizeof(input.pressed));
+    input.lmb_pressed = input.lmb_released = input.rmb_pressed = 0;
+    input.ntyped = 0;
     while ((msg = (struct IntuiMessage *)GetMsg(window->UserPort))) {
         ULONG cls = msg->Class;
         UWORD code = msg->Code;
         UWORD qual = msg->Qualifier;
-        ReplyMsg((struct Message *)msg);
+        APTR iaddr = msg->IAddress;
+        int key = code & 0x7f, up = code & IECODE_UP_PREFIX;
         if (cls == IDCMP_RAWKEY) {
-            int key = code & 0x7f;
-            int up = code & IECODE_UP_PREFIX;
-            keys[key] = !up;
-            if (up || (qual & IEQUALIFIER_REPEAT))
-                continue;
-            switch (key) {
-            case K_ESC: run = 0; break;
-            case K_R: in->restart = 1; break;
-            case K_P: in->pause = 1; break;
-            case K_T: in->toggle_gearbox = 1; break;
-            case K_E: case K_PERIOD: in->shift_up = 1; break;
-            case K_Q: case K_COMMA: in->shift_down = 1; break;
-            case K_F1: *show_debug = !*show_debug; break;
+            input.held[key] = !up;
+            if (!up) {
+                if (!(qual & IEQUALIFIER_REPEAT))
+                    input.pressed[key] = 1;
+                if (key == K_F1 && !(qual & IEQUALIFIER_REPEAT))
+                    *show_debug = !*show_debug;
+                /* the character it types, with the user's keymap */
+                if (KeymapBase && input.ntyped < 16) {
+                    struct InputEvent ie;
+                    UBYTE ch[4];
+                    LONG n;
+                    memset(&ie, 0, sizeof(ie));
+                    ie.ie_Class = IECLASS_RAWKEY;
+                    ie.ie_Code = code;
+                    ie.ie_Qualifier = qual;
+                    ie.ie_EventAddress = iaddr ? *(APTR *)iaddr : NULL;
+                    n = MapRawKey(&ie, (STRPTR)ch, sizeof(ch), NULL);
+                    if (n == 1 && (ch[0] >= 32 || ch[0] == 8 || ch[0] == 13 || ch[0] == 27))
+                        input.typed[input.ntyped++] = ch[0];
+                }
+            }
+        } else if (cls == IDCMP_MOUSEBUTTONS) {
+            if (code == SELECTDOWN) {
+                input.lmb = 1;
+                input.lmb_pressed = 1;
+            } else if (code == SELECTUP) {
+                input.lmb = 0;
+                input.lmb_released = 1;
+            } else if (code == MENUDOWN) {
+                input.rmb = 1;
+                input.rmb_pressed = 1;
+            } else if (code == MENUUP) {
+                input.rmb = 0;
             }
         } else if (cls == IDCMP_INACTIVEWINDOW) {
-            memset(keys, 0, sizeof(keys));
+            memset(input.held, 0, sizeof(input.held));
+            input.lmb = input.rmb = 0;
         }
+        ReplyMsg((struct Message *)msg);
     }
-    in->gas = keys[K_UP] || keys[K_W];
-    in->brake = keys[K_DOWN] || keys[K_S];
-    in->lean_fwd = keys[K_RIGHT] || keys[K_D];
-    in->lean_back = keys[K_LEFT] || keys[K_A];
-    in->mouse_y = window->MouseY;
-    return run;
+    input.mx = window->MouseX < 0 ? 0 : window->MouseX >= SCR_W ? SCR_W - 1 : window->MouseX;
+    input.my = window->MouseY < 0 ? 0 : window->MouseY >= SCR_H ? SCR_H - 1 : window->MouseY;
 }
 
 /* ------------------------------------------------------------- main */
@@ -549,36 +620,34 @@ static int machine_ok(void)
         message("MX Bike needs a 68040 (or 68060)\nwith an FPU.");
         return 0;
     }
-    /* AGA is checked by opening the 256-colour screen: GfxBase's chip
-     * flags aren't set on every Kickstart replacement */
+    /* AGA is checked by opening the display: GfxBase's chip flags aren't
+     * set on every Kickstart replacement */
     return 1;
 }
 
 int main(void)
 {
-    GameInput in;
-    HudInfo hud;
-    HudText texts[HUD_MAX_TEXT];
+    AppIO io;
     int cur = 1, run = 1, frames = 0, fps = 0, show_debug = 0;
-    double last, fps_t0, t_phys = 0, t_draw = 0, t_c2p = 0;
+    double last, fps_t0, t_app = 0, t_c2p = 0;
     char debug[40];
     (void)version;
 
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((CONST_STRPTR)"intuition.library", 39);
     GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 39);
+    KeymapBase = OpenLibrary((CONST_STRPTR)"keymap.library", 37);
     if (!IntuitionBase || !GfxBase)
         goto out; /* Kickstart 3.0 or newer is needed */
     if (!machine_ok())
         goto out;
 
-    json_text = AllocMem(TRACK_JSON_MAX, MEMF_ANY);
     chunky = AllocMem(SCR_W * SCR_H, MEMF_ANY | MEMF_CLEAR);
-    if (!json_text || !chunky) {
+    if (!chunky) {
         message("Not enough memory.");
         goto out;
     }
-    if (!load_track()) {
-        message("Can't read the track file\n" TRACK_PATH);
+    if (!app_init()) {
+        message("Can't read the tracks in\nthe tracks drawer next to MX Bike.");
         goto out;
     }
 
@@ -605,35 +674,27 @@ int main(void)
     audio_open();
     dlog("audio %ld", audio_ok, 0, 0);
 
-    game_init(&game, &track);
-    memset(&hud, 0, sizeof(hud));
+    memset(&io, 0, sizeof(io));
+    debug[0] = 0;
     last = fps_t0 = eclock_now();
 
     while (run) {
-        double now, t0, t1, t2, t3;
-        float dt, rpm, load;
-        int on, n;
+        double now, t1, t2;
+        float dt;
+        int n;
         unsigned char *planes[8];
 
-        run = poll_input(&in, &show_debug);
+        poll_input(&show_debug);
         now = eclock_now();
         dt = (float)(now - last);
         last = now;
 
-        t0 = eclock_now();
-        game_update(&game, &in, dt);
-        game_engine(&game, &rpm, &load, &on);
-        engine_sound(rpm, load, on, dt);
-
+        io.fps = fps;
+        io.sound_ok = audio_ok;
+        io.debug = show_debug ? debug : NULL;
+        run = app_frame(chunky, &input, dt, &io);
+        engine_sound(io.rpm, io.load, io.engine_on, dt);
         t1 = eclock_now();
-        hud.fps = fps;
-        hud.pointer = (float)in.mouse_y / (float)SCR_H;
-        hud.sound = audio_ok;
-        hud.debug = show_debug ? debug : NULL;
-        game_draw(&game, chunky, &hud);
-        n = hud_text(&hud, texts);
-        draw_text(chunky, texts, n);
-        t2 = eclock_now();
 
         /* convert into a buffer that is neither on screen nor waiting to be
          * shown; the palette has under 128 colours, so 7 bitplanes do */
@@ -641,12 +702,11 @@ int main(void)
             planes[n] = planes_mem[cur] + n * PLANE_SIZE;
         planes[7] = NULL;
         c2p_8(chunky, planes, SCR_W / 8, SCR_W, SCR_H);
-        t3 = eclock_now();
+        t2 = eclock_now();
         /* if the last frame is still waiting for a vblank, wait for it */
         while (vbl_pending >= 0)
             WaitTOF();
         vbl_pending = (WORD)cur;
-        /* the next buffer: neither the one on screen nor this one */
         {
             int shown = vbl_shown, next;
             for (next = 0; next == cur || next == shown; next++)
@@ -655,23 +715,19 @@ int main(void)
         }
 
         /* timings in milliseconds, averaged over a second (F1 shows them) */
-        t_phys += t1 - t0;
-        t_draw += t2 - t1;
-        t_c2p += t3 - t2;
+        t_app += t1 - now;
+        t_c2p += t2 - t1;
         frames++;
         if (now - fps_t0 >= 1.0) {
             fps = (int)(frames / (now - fps_t0) + 0.5);
-            sprintf(debug, "phys %d draw %d c2p %d ms",
-                    (int)(t_phys * 1000.0 / frames + 0.5),
-                    (int)(t_draw * 1000.0 / frames + 0.5),
+            sprintf(debug, "game %d c2p %d ms", (int)(t_app * 1000.0 / frames + 0.5),
                     (int)(t_c2p * 1000.0 / frames + 0.5));
-            dlog("fps %ld x %ld %s", fps, (long)game.sim.frame.pos.x, (long)debug);
+            dlog("fps %ld screen %ld %s", fps, cur_screen, (long)debug);
             frames = 0;
-            t_phys = t_draw = t_c2p = 0;
+            t_app = t_c2p = 0;
             fps_t0 = now;
         }
     }
-
 
 out:
     audio_close();
@@ -684,8 +740,8 @@ out:
         DeleteMsgPort(timer_port);
     if (chunky)
         FreeMem(chunky, SCR_W * SCR_H);
-    if (json_text)
-        FreeMem(json_text, TRACK_JSON_MAX);
+    if (KeymapBase)
+        CloseLibrary(KeymapBase);
     if (GfxBase)
         CloseLibrary((struct Library *)GfxBase);
     if (IntuitionBase)

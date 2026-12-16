@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Physics tests (on the PC)
-        run: make test
+        run: make test ui-test
       - name: Build MXBike for the Amiga
         run: make docker
       - name: Make the ADF disk image
