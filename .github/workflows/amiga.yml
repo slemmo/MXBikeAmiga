@@ -1,0 +1,26 @@
+name: Amiga build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Physics tests (on the PC)
+        run: make test
+      - name: Build MXBike for the Amiga
+        run: make docker
+      - name: Make the ADF disk image
+        run: |
+          pip install amitools
+          make adf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MXBike-Amiga
+          path: |
+            build/MXBike
+            build/MXBike.adf

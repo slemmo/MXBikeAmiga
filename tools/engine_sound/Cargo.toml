@@ -1,0 +1,9 @@
+[package]
+name = "engine-sound"
+version = "0.1.0"
+edition = "2021"
+description = "Renders MX Bike's synthesized engine sound into 8-bit Paula loops for the Amiga version"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
